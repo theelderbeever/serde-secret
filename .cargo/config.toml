@@ -1,0 +1,5 @@
+# Env vars for the test suite. Set here rather than with `std::env::set_var`
+# in tests, which races with other test threads reading the environment.
+[env]
+SERDE_SECRET_FIXTURE_ENV = "from-env"
+SERDE_SECRET_TEST_ENV = "from-env"

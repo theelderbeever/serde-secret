@@ -1,12 +1,19 @@
-use std::fmt;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::{
+    ffi::OsString,
+    fmt,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
 
-use secrecy::SecretString;
-use secrecy::zeroize::Zeroizing;
-use serde::de::value::{EnumAccessDeserializer, MapAccessDeserializer};
-use serde::de::{self, EnumAccess, MapAccess, Visitor};
-use serde::{Deserialize, Deserializer};
+use secrecy::{SecretString, zeroize::Zeroizing};
+use serde::{
+    Deserialize, Deserializer,
+    de::{
+        self, EnumAccess, MapAccess, Visitor,
+        value::{EnumAccessDeserializer, MapAccessDeserializer},
+    },
+};
 
 use crate::ResolveError;
 
@@ -61,6 +68,46 @@ impl<'de> Visitor<'de> for SecretSourceVisitor {
         self.visit_str(&v)
     }
 
+    fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Self::Value, E> {
+        // Don't use `invalid_value`/`Unexpected::Bytes`: it would echo the secret.
+        std::str::from_utf8(v)
+            .map_err(|_| E::custom("secret bytes are not valid UTF-8"))
+            .and_then(|s| self.visit_str(s))
+    }
+
+    fn visit_byte_buf<E: de::Error>(self, v: Vec<u8>) -> Result<Self::Value, E> {
+        let v = Zeroizing::new(v);
+        self.visit_bytes(&v)
+    }
+
+    // Unquoted numbers and booleans are rejected rather than stringified: the
+    // parser has already normalized them (e.g. YAML `0x1F` -> 31, `1.50` ->
+    // 1.5), so the original text is lost. serde's default `invalid_type` error
+    // would also echo the value, so give a message that doesn't.
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Err(non_string_literal("boolean"))
+    }
+
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Err(non_string_literal("integer"))
+    }
+
+    fn visit_i128<E: de::Error>(self, _: i128) -> Result<Self::Value, E> {
+        Err(non_string_literal("integer"))
+    }
+
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Err(non_string_literal("integer"))
+    }
+
+    fn visit_u128<E: de::Error>(self, _: u128) -> Result<Self::Value, E> {
+        Err(non_string_literal("integer"))
+    }
+
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Err(non_string_literal("float"))
+    }
+
     fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
         TaggedSecret::deserialize(MapAccessDeserializer::new(map)).map(SecretSource::Tagged)
     }
@@ -71,6 +118,13 @@ impl<'de> Visitor<'de> for SecretSourceVisitor {
     }
 }
 
+fn non_string_literal<E: de::Error>(kind: &str) -> E {
+    E::custom(format_args!(
+        "expected a secret string, found an unquoted {kind}; quote it so the \
+         parser doesn't reinterpret it"
+    ))
+}
+
 /// A secret that must be fetched from somewhere other than the config itself.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -78,6 +132,10 @@ pub enum TaggedSecret {
     /// Read from an environment variable.
     Env(String),
     /// Read from a file. A single trailing newline is stripped.
+    ///
+    /// Relative paths are resolved against the process's current working
+    /// directory by [`resolve`](TaggedSecret::resolve), or against a given
+    /// directory by [`resolve_relative_to`](TaggedSecret::resolve_relative_to).
     File(PathBuf),
     /// Run a command and use its stdout. A single trailing newline is stripped.
     Command(CommandSpec),
@@ -95,28 +153,74 @@ pub enum CommandSpec {
 
 impl SecretSource {
     /// Resolve this source into its final secret value.
+    ///
+    /// Relative `file` paths are resolved against the current working
+    /// directory.
     pub fn resolve(self) -> Result<SecretString, ResolveError> {
+        self.resolve_with(None)
+    }
+
+    /// Like [`resolve`](Self::resolve), but relative `file` paths are resolved
+    /// against `base` instead of the current working directory.
+    ///
+    /// Typically `base` is the directory containing the config file:
+    ///
+    /// ```no_run
+    /// # use std::path::Path;
+    /// # use serde::Deserialize;
+    /// # use serde_secret::SecretSource;
+    /// #[derive(Deserialize)]
+    /// struct Config {
+    ///     password: SecretSource,
+    /// }
+    ///
+    /// let path = Path::new("/etc/app/config.json");
+    /// let cfg: Config = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    /// let password = cfg.password.resolve_relative_to(path.parent().unwrap())?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn resolve_relative_to(self, base: &Path) -> Result<SecretString, ResolveError> {
+        self.resolve_with(Some(base))
+    }
+
+    fn resolve_with(self, base: Option<&Path>) -> Result<SecretString, ResolveError> {
         match self {
             SecretSource::Literal(s) => Ok(s),
-            SecretSource::Tagged(t) => t.resolve(),
+            SecretSource::Tagged(t) => t.resolve_with(base),
         }
     }
 }
 
 impl TaggedSecret {
     /// Resolve this source into its final secret value.
+    ///
+    /// Relative `file` paths are resolved against the current working
+    /// directory.
     pub fn resolve(&self) -> Result<SecretString, ResolveError> {
+        self.resolve_with(None)
+    }
+
+    /// Like [`resolve`](Self::resolve), but relative `file` paths are resolved
+    /// against `base` instead of the current working directory.
+    pub fn resolve_relative_to(&self, base: &Path) -> Result<SecretString, ResolveError> {
+        self.resolve_with(Some(base))
+    }
+
+    fn resolve_with(&self, base: Option<&Path>) -> Result<SecretString, ResolveError> {
         match self {
-            TaggedSecret::Env(name) => std::env::var(name)
-                .map(|v| SecretString::from(Zeroizing::new(v).as_str()))
-                .map_err(|source| ResolveError::EnvVar {
-                    name: name.clone(),
-                    source,
-                }),
+            TaggedSecret::Env(name) => match std::env::var_os(name) {
+                Some(value) => env_value(name, value),
+                None => Err(ResolveError::EnvVarMissing { name: name.clone() }),
+            },
             TaggedSecret::File(path) => {
+                // `join` returns `path` unchanged when it is absolute.
+                let path = match base {
+                    Some(base) => &base.join(path),
+                    None => path,
+                };
                 let contents = Zeroizing::new(std::fs::read_to_string(path).map_err(|source| {
                     ResolveError::File {
-                        path: path.clone(),
+                        path: path.to_owned(),
                         source,
                     }
                 })?);
@@ -150,25 +254,78 @@ impl CommandSpec {
     }
 
     /// Run the command and return its trimmed stdout as a secret.
+    ///
+    /// The command's stderr is inherited from this process, not captured.
     pub fn run(&self) -> Result<SecretString, ResolveError> {
         let (mut cmd, program) = self.to_command()?;
-        let output = cmd
+        let mut child = match cmd
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|source| ResolveError::Spawn { program, source })?;
-        let stdout = Zeroizing::new(output.stdout);
+            .stderr(Stdio::inherit())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(source) => return Err(ResolveError::Spawn { program, source }),
+        };
 
-        if !output.status.success() {
-            return Err(ResolveError::CommandFailed {
-                status: output.status,
-                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            });
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        let read = read_zeroizing(&mut stdout);
+        drop(stdout);
+        if read.is_err() {
+            let _ = child.kill();
+        }
+        let status = child.wait();
+
+        let buf = read.map_err(|source| ResolveError::Read {
+            program: program.clone(),
+            source,
+        })?;
+        let status = status.map_err(|source| ResolveError::Read {
+            program: program.clone(),
+            source,
+        })?;
+        if !status.success() {
+            return Err(ResolveError::CommandFailed { program, status });
         }
 
-        let text = std::str::from_utf8(&stdout).map_err(|_| ResolveError::NotUtf8)?;
+        let text = std::str::from_utf8(&buf).map_err(|_| ResolveError::NotUtf8)?;
         Ok(SecretString::from(trim_newline(text)))
+    }
+}
+
+/// Convert an env var's value to a secret without keeping a non-wiped copy,
+/// and without putting the value in the error if it isn't UTF-8.
+fn env_value(name: &str, value: OsString) -> Result<SecretString, ResolveError> {
+    let bytes = Zeroizing::new(value.into_encoded_bytes());
+    std::str::from_utf8(&bytes)
+        .map(SecretString::from)
+        .map_err(|_| ResolveError::EnvVarNotUtf8 {
+            name: name.to_owned(),
+        })
+}
+
+/// Read `r` to EOF into a buffer, wiping every intermediate allocation.
+///
+/// `Read::read_to_end` grows its `Vec` by reallocation, which frees old
+/// buffers without zeroing them; this grows into a fresh zeroizing buffer
+/// instead so the previous one is wiped on drop.
+fn read_zeroizing(r: &mut impl Read) -> io::Result<Zeroizing<Vec<u8>>> {
+    let mut buf = Zeroizing::new(Vec::with_capacity(256));
+    let mut chunk = Zeroizing::new([0u8; 1024]);
+    loop {
+        let n = match r.read(&mut chunk[..]) {
+            Ok(0) => return Ok(buf),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if buf.len() + n > buf.capacity() {
+            let cap = (buf.len() + n).max(buf.capacity() * 2);
+            let mut bigger = Zeroizing::new(Vec::with_capacity(cap));
+            bigger.extend_from_slice(&buf);
+            buf = bigger;
+        }
+        buf.extend_from_slice(&chunk[..n]);
     }
 }
 
@@ -213,16 +370,44 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn failing_command() {
-        let err = CommandSpec::Shell("echo oops >&2; exit 3".into())
+        let err = CommandSpec::Shell("echo hunter2 >&2; exit 3".into())
             .run()
             .unwrap_err();
+        assert!(!format!("{err} {err:?}").contains("hunter2"));
         match err {
-            ResolveError::CommandFailed { status, stderr } => {
+            ResolveError::CommandFailed { program, status } => {
+                assert_eq!(program, "sh");
                 assert_eq!(status.code(), Some(3));
-                assert_eq!(stderr, "oops");
             }
             e => panic!("unexpected error: {e:?}"),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn large_command_output() {
+        let s = CommandSpec::Shell("head -c 100000 /dev/zero | tr '\\0' x".into())
+            .run()
+            .unwrap();
+        assert_eq!(s.expose_secret().len(), 100_000);
+        assert!(s.expose_secret().bytes().all(|b| b == b'x'));
+    }
+
+    #[test]
+    fn read_zeroizing_grows() {
+        let data: Vec<u8> = (0..5000u32).map(|i| i as u8).collect();
+        let buf = read_zeroizing(&mut &data[..]).unwrap();
+        assert_eq!(&buf[..], &data[..]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_env_not_leaked() {
+        use std::os::unix::ffi::OsStringExt;
+        let value = OsString::from_vec(b"\xffhunter2".to_vec());
+        let err = env_value("X", value).unwrap_err();
+        assert!(matches!(err, ResolveError::EnvVarNotUtf8 { .. }));
+        assert!(!format!("{err} {err:?}").contains("hunter2"));
     }
 
     #[test]
@@ -245,7 +430,7 @@ mod tests {
     fn missing_env() {
         assert!(matches!(
             TaggedSecret::Env("SERDE_SECRET_TEST_DEFINITELY_UNSET".into()).resolve(),
-            Err(ResolveError::EnvVar { .. })
+            Err(ResolveError::EnvVarMissing { .. })
         ));
     }
 

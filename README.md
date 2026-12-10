@@ -29,11 +29,23 @@ password = { command = ["pass", "show", "db"] }  # exec directly, no shell
 
 YAML tags work too: `password: !env DB_PASSWORD`.
 
-A single trailing `\n` / `\r\n` is stripped from file and command output. Commands get no stdin; a non-zero exit is an error that includes stderr.
+A single trailing `\n` / `\r\n` is stripped from file and command output. Commands get no stdin, and their stderr is passed through to the parent process's stderr (it isn't captured into errors, since it may contain secrets); a non-zero exit is an error.
+
+Relative `file` paths are resolved against the process's current working directory, not the config file's directory. To resolve them against the config file's directory instead, see [Deferred resolution](#deferred-resolution).
+
+Literals must be strings. Unquoted numbers and booleans (`password: 0x1F`) are rejected, because the parser has already normalized them (YAML turns `0x1F` into `31` and `1.50` into `1.5`).
 
 ## Deferred resolution
 
 Use `SecretSource` instead of `Secret` and call `.resolve()` when you need the value.
+
+To resolve relative `file` paths against the config file's directory rather than the working directory, call `.resolve_relative_to(dir)` instead:
+
+```rust
+let path = Path::new("/etc/app/config.toml");
+let cfg: Config = toml::from_str(&std::fs::read_to_string(path)?)?;
+let password = cfg.password.resolve_relative_to(path.parent().unwrap())?;
+```
 
 ## Zeroization
 

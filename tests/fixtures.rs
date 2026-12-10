@@ -1,4 +1,7 @@
 //! Loads every fixture in `tests/fixtures/` and checks that all variants resolve.
+//!
+//! `SERDE_SECRET_FIXTURE_ENV` is set in `.cargo/config.toml`, and the `file`
+//! paths are relative to the crate root, which is cargo's cwd for tests.
 
 use std::path::Path;
 
@@ -15,8 +18,6 @@ struct Config {
 }
 
 fn load(name: &str) -> String {
-    // SAFETY: every test sets this variable to the same value.
-    unsafe { std::env::set_var("SERDE_SECRET_FIXTURE_ENV", "from-env") };
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(name);

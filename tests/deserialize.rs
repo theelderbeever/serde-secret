@@ -23,8 +23,7 @@ fn literal() {
 
 #[test]
 fn env() {
-    // SAFETY: unique variable name, not read by any other test.
-    unsafe { std::env::set_var("SERDE_SECRET_TEST_ENV", "from-env") };
+    // Set in `.cargo/config.toml`.
     let cfg = toml_cfg(r#"{ env = "SERDE_SECRET_TEST_ENV" }"#).unwrap();
     assert_eq!(cfg.password.expose_secret(), "from-env");
 }
@@ -94,8 +93,30 @@ fn unknown_tag_error_names_valid_tags() {
 
 #[test]
 fn wrong_type_error_is_descriptive() {
-    let err = toml_cfg("42").err().expect("should fail");
+    let err = toml_cfg("[1]").err().expect("should fail");
     assert!(err.to_string().contains("a secret string"), "{err}");
+}
+
+#[test]
+fn unquoted_scalars_rejected_without_echoing_value() {
+    // JSON rather than TOML: `toml` errors quote the offending source line,
+    // which is outside this crate's control.
+    for v in ["123456", "true", "1.5"] {
+        let err = serde_json::from_str::<Config>(&format!(r#"{{"password":{v}}}"#))
+            .err()
+            .expect("should fail");
+        let msg = err.to_string();
+        assert!(msg.contains("quote it"), "{msg}");
+        assert!(!msg.contains(v), "{msg}");
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[allow(dead_code)]
+    struct Y {
+        password: Secret,
+    }
+    let err = serde_yaml_ng::from_str::<Y>("password: 0x1F").unwrap_err();
+    assert!(err.to_string().contains("quote it"), "{err}");
 }
 
 #[test]
@@ -111,4 +132,28 @@ fn owned_and_borrowed_literals() {
 #[test]
 fn multiple_tags_rejected() {
     assert!(toml_cfg(r#"{ env = "A", file = "/b" }"#).is_err());
+}
+
+#[test]
+fn resolve_relative_to_base_dir() {
+    let dir = std::env::temp_dir().join(format!("serde-secret-rel-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("db"), "from-base\n").unwrap();
+
+    let src: SecretSource = serde_json::from_str(r#"{"file":"db"}"#).unwrap();
+    let rel = src.resolve_relative_to(&dir);
+
+    // Absolute paths ignore the base.
+    let abs: SecretSource =
+        serde_json::from_value(serde_json::json!({ "file": dir.join("db") })).unwrap();
+    let abs = abs.resolve_relative_to(std::path::Path::new("/nonexistent"));
+
+    // Without a base, the same relative path is looked up in the cwd.
+    let cwd: SecretSource = serde_json::from_str(r#"{"file":"db"}"#).unwrap();
+    let cwd = cwd.resolve();
+
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(rel.unwrap().expose_secret(), "from-base");
+    assert_eq!(abs.unwrap().expose_secret(), "from-base");
+    assert!(cwd.is_err());
 }

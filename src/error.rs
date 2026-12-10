@@ -1,19 +1,24 @@
-use std::path::PathBuf;
-use std::process::ExitStatus;
+use std::{path::PathBuf, process::ExitStatus};
 
 /// Errors that can occur while resolving a [`SecretSource`](crate::SecretSource).
 ///
 /// Messages never include secret material.
 #[derive(Debug, thiserror::Error)]
 pub enum ResolveError {
-    #[error("failed to read environment variable `{name}`")]
-    /// The environment variable was unset or not valid unicode.
-    EnvVar {
+    #[error("environment variable `{name}` is not set")]
+    /// The environment variable was unset.
+    EnvVarMissing {
         /// Name of the variable.
         name: String,
-        /// Underlying error.
-        #[source]
-        source: std::env::VarError,
+    },
+
+    #[error("environment variable `{name}` is not valid UTF-8")]
+    /// The environment variable's value was not valid UTF-8.
+    ///
+    /// Unlike [`std::env::VarError::NotUnicode`], the raw value is not kept.
+    EnvVarNotUtf8 {
+        /// Name of the variable.
+        name: String,
     },
 
     #[error("failed to read secret file `{}`", path.display())]
@@ -40,13 +45,26 @@ pub enum ResolveError {
         source: std::io::Error,
     },
 
-    #[error("command exited with {status}: {stderr}")]
+    #[error("failed to read stdout of command `{program}`")]
+    /// Reading the command's stdout failed.
+    Read {
+        /// Program that was spawned.
+        program: String,
+        /// Underlying error.
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("command `{program}` exited with {status}")]
     /// The command exited unsuccessfully.
+    ///
+    /// The command's stderr is passed through to this process's stderr rather
+    /// than captured, since it may contain secret material.
     CommandFailed {
+        /// Program that was spawned.
+        program: String,
         /// Exit status of the command.
         status: ExitStatus,
-        /// Trimmed stderr output, for diagnostics.
-        stderr: String,
     },
 
     #[error("command output is not valid UTF-8")]
