@@ -28,7 +28,9 @@ use crate::ResolveError;
 /// internal, non-zeroizing `Content` buffer.
 #[derive(Debug)]
 pub enum SecretSource {
+    /// The secret value itself, given inline.
     Literal(SecretString),
+    /// A reference to where the secret should be loaded from.
     Tagged(TaggedSecret),
 }
 

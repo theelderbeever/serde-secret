@@ -15,6 +15,8 @@ let cfg: Config = toml::from_str(r#"password = { env = "DB_PASSWORD" }"#)?;
 cfg.password.expose_secret();
 ```
 
+See [`examples/config.rs`](examples/config.rs) (`cargo run --example config`).
+
 ## Sources
 
 ```toml
