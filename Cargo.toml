@@ -9,7 +9,14 @@ repository = "https://github.com/theelderbeever/serde-secret"
 license = "MIT OR Apache-2.0"
 keywords = ["config", "password", "secrecy", "secret", "serde"]
 categories = ["config", "encoding"]
-exclude = ["/.gitignore"]
+exclude = [
+  "/.clippy.toml",
+  "/.gitignore",
+  "/.tombi.toml",
+  "/.zed",
+  "/prek.toml",
+  "/rustfmt.toml"
+]
 
 [dependencies]
 secrecy = { version = "0.10", features = ["serde"] }
