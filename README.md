@@ -35,6 +35,32 @@ Relative `file` paths are resolved against the process's current working directo
 
 Literals must be strings. Unquoted numbers and booleans (`password: 0x1F`) are rejected, because the parser has already normalized them (YAML turns `0x1F` into `31` and `1.50` into `1.5`).
 
+## Recipes
+
+Most secret managers have a CLI that prints a secret to stdout, so they work through `command`:
+
+```toml
+# macOS Keychain
+password = { command = ["security", "find-generic-password", "-s", "db", "-w"] }
+
+# Linux Secret Service (GNOME Keyring / KWallet)
+password = { command = ["secret-tool", "lookup", "service", "db"] }
+
+# systemd credentials (LoadCredential= / SetCredentialEncrypted=)
+password = { command = ["systemd-creds", "cat", "db"] }
+
+# 1Password
+password = { command = ["op", "read", "op://Private/db/password"] }
+
+# Bitwarden, via rbw (the official `bw` CLI needs BW_SESSION set)
+password = { command = ["rbw", "get", "db"] }
+
+# HashiCorp Vault
+password = { command = ["vault", "kv", "get", "-field=password", "secret/db"] }
+```
+
+Commands get no stdin, so the tool must be able to unlock without reading a password from it. Tools that unlock through a GUI or an agent (Keychain dialogs, 1Password app integration, `rbw-agent`, `gpg-agent`) work; tools that prompt on stdin don't. In headless environments (systemd units, SSH sessions, containers) GUI prompts aren't available either, so use the tool's non-interactive auth, such as a 1Password service account token.
+
 ## Deferred resolution
 
 Use `SecretSource` instead of `Secret` and call `.resolve()` when you need the value.
