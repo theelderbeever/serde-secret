@@ -1,0 +1,16 @@
+[package]
+name = "serde-secret"
+version = "0.1.0"
+edition = "2024"
+description = "Serde type for resolving config secrets from literals, env vars, files, or commands into secrecy::SecretString"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+secrecy = { version = "0.10", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"
+serde_yaml_ng = "0.10.0"
+toml = "0.8"

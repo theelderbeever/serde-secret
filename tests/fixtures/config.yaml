@@ -1,0 +1,9 @@
+literal: from-literal
+env:
+  env: SERDE_SECRET_FIXTURE_ENV
+file:
+  file: tests/fixtures/secret.txt
+command_shell:
+  command: echo from-shell
+command_argv:
+  command: [echo, from-argv]
