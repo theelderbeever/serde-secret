@@ -33,7 +33,7 @@ use crate::ResolveError;
 /// so that literal values are copied straight into an exact-size
 /// [`SecretString`] (or a zeroizing buffer) instead of passing through serde's
 /// internal, non-zeroizing `Content` buffer.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum SecretSource {
     /// The secret value itself, given inline.
     Literal(SecretString),
@@ -126,7 +126,7 @@ fn non_string_literal<E: de::Error>(kind: &str) -> E {
 }
 
 /// A secret that must be fetched from somewhere other than the config itself.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaggedSecret {
     /// Read from an environment variable.
@@ -142,7 +142,7 @@ pub enum TaggedSecret {
 }
 
 /// How to run a command.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
 pub enum CommandSpec {
     /// Executed directly, without a shell: `["pass", "show", "db"]`.
