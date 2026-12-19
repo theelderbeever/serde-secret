@@ -31,6 +31,11 @@ pub enum ResolveError {
         source: std::io::Error,
     },
 
+    #[error("cannot expand `~` in secret file path: home directory is unknown")]
+    /// A `file` path starts with `~`, but the home directory could not be
+    /// determined.
+    HomeDirMissing,
+
     #[error("command argv must not be empty")]
     /// A `command` was given as an empty array.
     EmptyArgv,

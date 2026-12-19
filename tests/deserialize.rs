@@ -157,3 +157,17 @@ fn resolve_relative_to_base_dir() {
     assert_eq!(abs.unwrap().expose_secret(), "from-base");
     assert!(cwd.is_err());
 }
+
+#[test]
+fn file_tilde_expands_to_home() {
+    let home = std::env::home_dir().expect("home dir");
+    let name = format!("serde-secret-no-such-file-{}", std::process::id());
+
+    // `~/...` is absolute after expansion, so a base dir doesn't apply.
+    let src: SecretSource =
+        serde_json::from_value(serde_json::json!({ "file": format!("~/{name}") })).unwrap();
+    match src.resolve_relative_to(std::path::Path::new("/nonexistent")) {
+        Err(serde_secret::ResolveError::File { path, .. }) => assert_eq!(path, home.join(&name)),
+        other => panic!("unexpected result: {other:?}"),
+    }
+}

@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     ffi::OsString,
     fmt,
     io::{self, Read},
@@ -133,7 +134,8 @@ pub enum TaggedSecret {
     Env(String),
     /// Read from a file. A single trailing newline is stripped.
     ///
-    /// Relative paths are resolved against the process's current working
+    /// A leading `~` or `~/` is expanded to the current user's home directory
+    /// (`~user` is not supported). Other relative paths are resolved against the process's current working
     /// directory by [`resolve`](TaggedSecret::resolve), or against a given
     /// directory by [`resolve_relative_to`](TaggedSecret::resolve_relative_to).
     File(PathBuf),
@@ -213,10 +215,11 @@ impl TaggedSecret {
                 None => Err(ResolveError::EnvVarMissing { name: name.clone() }),
             },
             TaggedSecret::File(path) => {
+                let path = expand_home(path, std::env::home_dir)?;
                 // `join` returns `path` unchanged when it is absolute.
                 let path = match base {
-                    Some(base) => &base.join(path),
-                    None => path,
+                    Some(base) => &base.join(&path),
+                    None => &*path,
                 };
                 let contents = Zeroizing::new(std::fs::read_to_string(path).map_err(|source| {
                     ResolveError::File {
@@ -291,6 +294,26 @@ impl CommandSpec {
         let text = std::str::from_utf8(&buf).map_err(|_| ResolveError::NotUtf8)?;
         Ok(SecretString::from(trim_newline(text)))
     }
+}
+
+/// Expand a leading `~` path component (`~` or `~/...`) to the home directory
+/// returned by `home`. Other paths, including `~user/...`, are returned as is.
+fn expand_home(
+    path: &Path,
+    home: impl FnOnce() -> Option<PathBuf>,
+) -> Result<Cow<'_, Path>, ResolveError> {
+    // `strip_prefix` matches whole components, so `~foo` is not stripped.
+    let Ok(rest) = path.strip_prefix("~") else {
+        return Ok(Cow::Borrowed(path));
+    };
+    let home = home()
+        .filter(|h| !h.as_os_str().is_empty())
+        .ok_or(ResolveError::HomeDirMissing)?;
+    Ok(Cow::Owned(if rest.as_os_str().is_empty() {
+        home
+    } else {
+        home.join(rest)
+    }))
 }
 
 /// Convert an env var's value to a secret without keeping a non-wiped copy,
@@ -432,6 +455,32 @@ mod tests {
             TaggedSecret::Env("SERDE_SECRET_TEST_DEFINITELY_UNSET".into()).resolve(),
             Err(ResolveError::EnvVarMissing { .. })
         ));
+    }
+
+    #[test]
+    fn expands_home() {
+        let home = || Some(PathBuf::from("/home/u"));
+        let expand = |p: &str| expand_home(Path::new(p), home).unwrap().into_owned();
+        assert_eq!(expand("~"), Path::new("/home/u"));
+        assert_eq!(expand("~/"), Path::new("/home/u"));
+        assert_eq!(expand("~/a/b"), Path::new("/home/u/a/b"));
+        // Only a whole leading `~` component is expanded.
+        assert_eq!(expand("~user/a"), Path::new("~user/a"));
+        assert_eq!(expand("a/~/b"), Path::new("a/~/b"));
+        assert_eq!(expand("/abs/~"), Path::new("/abs/~"));
+        assert_eq!(expand("rel"), Path::new("rel"));
+    }
+
+    #[test]
+    fn home_unknown() {
+        for home in [None, Some(PathBuf::new())] {
+            assert!(matches!(
+                expand_home(Path::new("~/a"), || home),
+                Err(ResolveError::HomeDirMissing)
+            ));
+        }
+        // Paths without `~` don't need a home directory.
+        assert!(expand_home(Path::new("a"), || None).is_ok());
     }
 
     #[test]

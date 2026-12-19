@@ -31,7 +31,7 @@ YAML tags work too: `password: !env DB_PASSWORD`.
 
 A single trailing `\n` / `\r\n` is stripped from file and command output. Commands get no stdin, and their stderr is passed through to the parent process's stderr (it isn't captured into errors, since it may contain secrets); a non-zero exit is an error.
 
-Relative `file` paths are resolved against the process's current working directory, not the config file's directory. To resolve them against the config file's directory instead, see [Deferred resolution](#deferred-resolution).
+A leading `~` or `~/` in a `file` path expands to the current user's home directory (`~user` isn't supported). Other relative `file` paths are resolved against the process's current working directory, not the config file's directory. To resolve them against the config file's directory instead, see [Deferred resolution](#deferred-resolution).
 
 Literals must be strings. Unquoted numbers and booleans (`password: 0x1F`) are rejected, because the parser has already normalized them (YAML turns `0x1F` into `31` and `1.50` into `1.5`).
 

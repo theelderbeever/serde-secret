@@ -2,7 +2,7 @@
 name = "serde-secret"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.87"
 description = "Serde type for resolving config secrets from literals, env vars, files, or commands into secrecy::SecretString"
 readme = "README.md"
 repository = "https://github.com/theelderbeever/serde-secret"
